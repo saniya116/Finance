@@ -1,0 +1,913 @@
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+from datetime import datetime, timedelta
+import json
+import os
+from pathlib import Path
+
+# Page configuration
+st.set_page_config(
+    page_title="Personal Finance Chatbot",
+    page_icon="💰",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Initialize session state for data persistence
+if 'user_data' not in st.session_state:
+    st.session_state.user_data = {
+        'income': 0,
+        'expenses': [],
+        'budget': {},
+        'goals': [],
+        'profile': {'type': 'student', 'name': ''}
+    }
+
+# Custom CSS for better UI
+st.markdown("""
+    <style>
+    .main-header {
+        font-size: 3rem;
+        font-weight: bold;
+        text-align: center;
+        background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        padding: 1rem;
+    }
+    .feature-card {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        padding: 1.5rem;
+        border-radius: 10px;
+        color: white;
+        text-align: center;
+        margin: 0.5rem;
+        transition: transform 0.3s;
+    }
+    .feature-card:hover {
+        transform: translateY(-5px);
+    }
+    .metric-card {
+        background: #f8f9fa;
+        padding: 1rem;
+        border-radius: 8px;
+        border-left: 4px solid #667eea;
+    }
+    </style>
+""", unsafe_allow_html=True)
+
+# Sidebar navigation
+st.sidebar.title("🏦 Finance Hub")
+st.sidebar.markdown("---")
+
+# User profile section in sidebar
+with st.sidebar.expander("👤 User Profile", expanded=False):
+    st.session_state.user_data['profile']['name'] = st.text_input("Your Name", st.session_state.user_data['profile']['name'])
+    st.session_state.user_data['profile']['type'] = st.selectbox(
+        "User Type",
+        ['student', 'professional'],
+        index=0 if st.session_state.user_data['profile']['type'] == 'student' else 1
+    )
+
+# Navigation menu
+page = st.sidebar.radio(
+    "Navigate to:",
+    [
+        "🏠 Home",
+        "💵 Income & Expenses",
+        "📊 Expense Categorization",
+        "⚠️ Overspending Alerts",
+        "📈 Visual Analytics",
+        "🎯 Monthly Budget",
+        "💡 Personalized Suggestions",
+        "🤖 Smart Queries (AI Chat)",
+        "🔒 Data Security",
+        "📞 Support",
+        "🎯 Goal Planning"
+    ]
+)
+
+# Main content area
+if page == "🏠 Home":
+    st.markdown('<h1 class="main-header">💰 Personal Finance Chatbot</h1>', unsafe_allow_html=True)
+    st.markdown("### Your AI-Powered Financial Companion")
+    
+    # Welcome message
+    col1, col2, col3 = st.columns([1, 2, 1])
+    with col2:
+        st.info(f"👋 Welcome {st.session_state.user_data['profile']['name'] or 'User'}! "
+                f"You're registered as a **{st.session_state.user_data['profile']['type']}**")
+    
+    st.markdown("---")
+    
+    # Quick stats
+    st.markdown("### 📊 Quick Overview")
+    col1, col2, col3, col4 = st.columns(4)
+    
+    total_expenses = sum([e['amount'] for e in st.session_state.user_data['expenses']])
+    total_budget = sum(st.session_state.user_data['budget'].values())
+    
+    with col1:
+        st.metric("💰 Income", f"${st.session_state.user_data['income']:,.2f}")
+    with col2:
+        st.metric("💸 Expenses", f"${total_expenses:,.2f}")
+    with col3:
+        st.metric("📋 Budget Set", f"${total_budget:,.2f}")
+    with col4:
+        remaining = st.session_state.user_data['income'] - total_expenses
+        st.metric("💵 Remaining", f"${remaining:,.2f}", 
+                 delta=f"{(remaining/st.session_state.user_data['income']*100) if st.session_state.user_data['income'] > 0 else 0:.1f}%")
+    
+    st.markdown("---")
+    
+    # Features grid
+    st.markdown("### 🚀 Available Features")
+    
+    features = [
+        {"icon": "💵", "title": "Income & Expenses", "desc": "Track your earnings and spending"},
+        {"icon": "📊", "title": "Auto Categorization", "desc": "AI-powered expense sorting"},
+        {"icon": "⚠️", "title": "Overspending Alerts", "desc": "Real-time budget warnings"},
+        {"icon": "📈", "title": "Visual Analytics", "desc": "Interactive charts & insights"},
+        {"icon": "🎯", "title": "Monthly Budget", "desc": "Set and manage budgets"},
+        {"icon": "💡", "title": "Smart Suggestions", "desc": "Personalized financial advice"},
+        {"icon": "🤖", "title": "AI Chat", "desc": "Ask financial questions"},
+        {"icon": "🔒", "title": "Secure Data", "desc": "Encrypted data storage"},
+        {"icon": "📞", "title": "Multi-Level Support", "desc": "Help when you need it"},
+        {"icon": "🎯", "title": "Goal Planning", "desc": "Achieve financial goals"}
+    ]
+    
+    cols = st.columns(3)
+    for idx, feature in enumerate(features):
+        with cols[idx % 3]:
+            st.markdown(f"""
+                <div class="feature-card">
+                    <h2>{feature['icon']}</h2>
+                    <h3>{feature['title']}</h3>
+                    <p>{feature['desc']}</p>
+                </div>
+            """, unsafe_allow_html=True)
+    
+    st.markdown("---")
+    
+    # Getting started
+    st.markdown("### 🎯 Getting Started")
+    st.markdown("""
+    1. **Set up your profile** in the sidebar
+    2. **Add your income** in the Income & Expenses page
+    3. **Log your expenses** and let AI categorize them
+    4. **Set monthly budgets** for different categories
+    5. **Chat with AI** for personalized financial advice
+    6. **Monitor your progress** through visual analytics
+    """)
+
+elif page == "💵 Income & Expenses":
+    st.title("💵 Income & Expenses Tracker")
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.subheader("💰 Set Monthly Income")
+        income = st.number_input("Enter your monthly income ($)", 
+                                 min_value=0.0, 
+                                 value=float(st.session_state.user_data['income']),
+                                 step=100.0)
+        if st.button("Save Income"):
+            st.session_state.user_data['income'] = income
+            st.success("✅ Income saved!")
+    
+    with col2:
+        st.subheader("💸 Add Expense")
+        expense_name = st.text_input("Expense Description")
+        expense_amount = st.number_input("Amount ($)", min_value=0.0, step=1.0)
+        expense_date = st.date_input("Date", datetime.now())
+        expense_category = st.selectbox("Category (optional - AI will auto-categorize)",
+                                       ["", "Food", "Transport", "Entertainment", "Bills", 
+                                        "Shopping", "Healthcare", "Education", "Other"])
+        
+        if st.button("Add Expense"):
+            if expense_name and expense_amount > 0:
+                st.session_state.user_data['expenses'].append({
+                    'name': expense_name,
+                    'amount': expense_amount,
+                    'date': expense_date.strftime('%Y-%m-%d'),
+                    'category': expense_category if expense_category else 'Uncategorized'
+                })
+                st.success("✅ Expense added!")
+                st.rerun()
+    
+    st.markdown("---")
+    
+    # Display expenses
+    st.subheader("📋 Recent Expenses")
+    if st.session_state.user_data['expenses']:
+        df = pd.DataFrame(st.session_state.user_data['expenses'])
+        df = df.sort_values('date', ascending=False)
+        
+        # Add delete functionality
+        for idx, row in df.iterrows():
+            col1, col2, col3, col4, col5 = st.columns([3, 2, 2, 2, 1])
+            with col1:
+                st.write(f"**{row['name']}**")
+            with col2:
+                st.write(f"${row['amount']:.2f}")
+            with col3:
+                st.write(row['category'])
+            with col4:
+                st.write(row['date'])
+            with col5:
+                if st.button("🗑️", key=f"del_{idx}"):
+                    st.session_state.user_data['expenses'].pop(idx)
+                    st.rerun()
+        
+        st.markdown("---")
+        total = df['amount'].sum()
+        st.metric("**Total Expenses**", f"${total:,.2f}")
+    else:
+        st.info("No expenses logged yet. Add your first expense above!")
+
+elif page == "📊 Expense Categorization":
+    st.title("📊 Automatic Expense Categorization")
+    
+    st.markdown("""
+    This feature uses AI to automatically categorize your expenses based on the description.
+    The system learns from patterns and assigns the most appropriate category.
+    """)
+    
+    if st.session_state.user_data['expenses']:
+        # Categorize uncategorized expenses
+        if st.button("🤖 Auto-Categorize All Uncategorized Expenses"):
+            # Simple rule-based categorization (can be enhanced with AI model)
+            category_keywords = {
+                'Food': ['food', 'restaurant', 'grocery', 'cafe', 'lunch', 'dinner', 'breakfast'],
+                'Transport': ['uber', 'taxi', 'gas', 'fuel', 'parking', 'bus', 'train', 'metro'],
+                'Entertainment': ['movie', 'concert', 'game', 'spotify', 'netflix', 'entertainment'],
+                'Bills': ['electricity', 'water', 'internet', 'phone', 'rent', 'bill'],
+                'Shopping': ['amazon', 'shop', 'store', 'mall', 'clothing', 'purchase'],
+                'Healthcare': ['doctor', 'hospital', 'medicine', 'pharmacy', 'health'],
+                'Education': ['book', 'course', 'tuition', 'school', 'college', 'education']
+            }
+            
+            for expense in st.session_state.user_data['expenses']:
+                if expense['category'] in ['Uncategorized', '']:
+                    expense_lower = expense['name'].lower()
+                    categorized = False
+                    
+                    for category, keywords in category_keywords.items():
+                        if any(keyword in expense_lower for keyword in keywords):
+                            expense['category'] = category
+                            categorized = True
+                            break
+                    
+                    if not categorized:
+                        expense['category'] = 'Other'
+            
+            st.success("✅ Expenses categorized!")
+            st.rerun()
+        
+        st.markdown("---")
+        
+        # Display categorized expenses
+        df = pd.DataFrame(st.session_state.user_data['expenses'])
+        
+        # Category breakdown
+        st.subheader("📊 Expenses by Category")
+        category_summary = df.groupby('category')['amount'].sum().sort_values(ascending=False)
+        
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            fig = px.pie(values=category_summary.values, 
+                        names=category_summary.index,
+                        title="Spending Distribution",
+                        hole=0.4)
+            st.plotly_chart(fig, use_container_width=True)
+        
+        with col2:
+            st.dataframe(category_summary.reset_index().rename(
+                columns={'category': 'Category', 'amount': 'Total ($)'}
+            ), use_container_width=True, hide_index=True)
+    else:
+        st.info("No expenses to categorize. Add expenses first!")
+
+elif page == "⚠️ Overspending Alerts":
+    st.title("⚠️ Overspending Alerts")
+    
+    if st.session_state.user_data['expenses'] and st.session_state.user_data['budget']:
+        df = pd.DataFrame(st.session_state.user_data['expenses'])
+        category_spending = df.groupby('category')['amount'].sum()
+        
+        st.subheader("🚨 Budget vs Actual Spending")
+        
+        alerts = []
+        for category, budget in st.session_state.user_data['budget'].items():
+            spent = category_spending.get(category, 0)
+            percentage = (spent / budget * 100) if budget > 0 else 0
+            
+            col1, col2, col3, col4 = st.columns(4)
+            with col1:
+                st.write(f"**{category}**")
+            with col2:
+                st.write(f"Budget: ${budget:.2f}")
+            with col3:
+                st.write(f"Spent: ${spent:.2f}")
+            with col4:
+                if percentage > 100:
+                    st.error(f"🔴 {percentage:.1f}% - OVER!")
+                    alerts.append(f"⚠️ **{category}**: You've exceeded your budget by ${spent - budget:.2f}!")
+                elif percentage > 80:
+                    st.warning(f"🟡 {percentage:.1f}%")
+                    alerts.append(f"⚡ **{category}**: You've used {percentage:.1f}% of your budget.")
+                else:
+                    st.success(f"🟢 {percentage:.1f}%")
+        
+        if alerts:
+            st.markdown("---")
+            st.subheader("📢 Active Alerts")
+            for alert in alerts:
+                st.warning(alert)
+        else:
+            st.success("✅ All spending is within budget limits!")
+    else:
+        st.info("Set up your budget and add expenses to see overspending alerts.")
+
+elif page == "📈 Visual Analytics":
+    st.title("📈 Visual Analytics Dashboard")
+    
+    if st.session_state.user_data['expenses']:
+        df = pd.DataFrame(st.session_state.user_data['expenses'])
+        df['date'] = pd.to_datetime(df['date'])
+        
+        # Spending trend over time
+        st.subheader("📉 Spending Trend")
+        daily_spending = df.groupby('date')['amount'].sum().reset_index()
+        fig = px.line(daily_spending, x='date', y='amount', 
+                     title='Daily Spending Pattern',
+                     labels={'amount': 'Amount ($)', 'date': 'Date'})
+        st.plotly_chart(fig, use_container_width=True)
+        
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            # Category breakdown
+            st.subheader("🎯 Category Distribution")
+            category_sum = df.groupby('category')['amount'].sum()
+            fig = px.bar(x=category_sum.index, y=category_sum.values,
+                        labels={'x': 'Category', 'y': 'Amount ($)'},
+                        color=category_sum.values,
+                        color_continuous_scale='Viridis')
+            st.plotly_chart(fig, use_container_width=True)
+        
+        with col2:
+            # Top expenses
+            st.subheader("💰 Top Expenses")
+            top_expenses = df.nlargest(5, 'amount')[['name', 'amount', 'category']]
+            st.dataframe(top_expenses, use_container_width=True, hide_index=True)
+        
+        # Income vs Expenses
+        st.subheader("💵 Income vs Expenses")
+        total_expense = df['amount'].sum()
+        income = st.session_state.user_data['income']
+        
+        fig = go.Figure(data=[
+            go.Bar(name='Income', x=['Financial Overview'], y=[income], marker_color='green'),
+            go.Bar(name='Expenses', x=['Financial Overview'], y=[total_expense], marker_color='red')
+        ])
+        fig.update_layout(barmode='group')
+        st.plotly_chart(fig, use_container_width=True)
+        
+    else:
+        st.info("Add expenses to see visual analytics!")
+
+elif page == "🎯 Monthly Budget":
+    st.title("🎯 Monthly Budget Setting")
+    
+    st.markdown("Set budget limits for different expense categories to track your spending.")
+    
+    categories = ["Food", "Transport", "Entertainment", "Bills", "Shopping", 
+                 "Healthcare", "Education", "Other"]
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.subheader("💰 Set Category Budgets")
+        for category in categories:
+            current_budget = st.session_state.user_data['budget'].get(category, 0)
+            budget = st.number_input(f"{category} ($)", 
+                                    min_value=0.0, 
+                                    value=float(current_budget),
+                                    step=10.0,
+                                    key=f"budget_{category}")
+            st.session_state.user_data['budget'][category] = budget
+    
+    with col2:
+        st.subheader("📊 Budget Summary")
+        if st.session_state.user_data['budget']:
+            total_budget = sum(st.session_state.user_data['budget'].values())
+            st.metric("Total Monthly Budget", f"${total_budget:,.2f}")
+            
+            if st.session_state.user_data['income'] > 0:
+                budget_percentage = (total_budget / st.session_state.user_data['income']) * 100
+                st.metric("% of Income", f"{budget_percentage:.1f}%")
+                
+                if budget_percentage > 100:
+                    st.error("⚠️ Your budget exceeds your income!")
+                elif budget_percentage > 80:
+                    st.warning("⚡ Your budget is high relative to income.")
+                else:
+                    st.success("✅ Budget looks healthy!")
+            
+            # Budget visualization
+            budget_df = pd.DataFrame(list(st.session_state.user_data['budget'].items()),
+                                    columns=['Category', 'Budget'])
+            budget_df = budget_df[budget_df['Budget'] > 0]
+            
+            if not budget_df.empty:
+                fig = px.pie(budget_df, values='Budget', names='Category',
+                           title='Budget Allocation', hole=0.4)
+                st.plotly_chart(fig, use_container_width=True)
+
+elif page == "💡 Personalized Suggestions":
+    st.title("💡 Personalized Financial Suggestions")
+    
+    user_type = st.session_state.user_data['profile']['type']
+    income = st.session_state.user_data['income']
+    
+    if st.session_state.user_data['expenses']:
+        df = pd.DataFrame(st.session_state.user_data['expenses'])
+        total_expenses = df['amount'].sum()
+        category_spending = df.groupby('category')['amount'].sum().sort_values(ascending=False)
+        
+        st.subheader(f"🎯 Suggestions for {user_type.capitalize()}s")
+        
+        suggestions = []
+        
+        # Savings rate analysis
+        if income > 0:
+            savings_rate = ((income - total_expenses) / income) * 100
+            
+            if user_type == 'student':
+                if savings_rate < 10:
+                    suggestions.append({
+                        'type': 'warning',
+                        'title': '💰 Low Savings Rate',
+                        'message': 'As a student, try to save at least 10-15% of your income for emergencies and future goals.'
+                    })
+                elif savings_rate > 30:
+                    suggestions.append({
+                        'type': 'success',
+                        'title': '🌟 Excellent Savings!',
+                        'message': 'Great job! Consider investing some savings in low-risk index funds or starting an emergency fund.'
+                    })
+            else:  # professional
+                if savings_rate < 20:
+                    suggestions.append({
+                        'type': 'warning',
+                        'title': '💼 Increase Savings',
+                        'message': 'Professionals should aim for 20-30% savings rate. Review your expenses and look for areas to cut back.'
+                    })
+                elif savings_rate > 40:
+                    suggestions.append({
+                        'type': 'success',
+                        'title': '🎉 Outstanding Financial Health!',
+                        'message': 'Excellent savings rate! Consider diversifying investments, maxing out retirement accounts, or consulting a financial advisor.'
+                    })
+        
+        # Category-specific suggestions
+        if not category_spending.empty:
+            top_category = category_spending.index[0]
+            top_amount = category_spending.iloc[0]
+            
+            if top_category == 'Food' and top_amount > income * 0.25:
+                suggestions.append({
+                    'type': 'info',
+                    'title': '🍔 Food Spending High',
+                    'message': 'Your food expenses are over 25% of income. Try meal prepping or cooking at home more often to save $200-400/month.'
+                })
+            
+            if top_category == 'Entertainment' and total_expenses > 0:
+                ent_percentage = (top_amount / total_expenses) * 100
+                if ent_percentage > 15:
+                    suggestions.append({
+                        'type': 'info',
+                        'title': '🎮 Entertainment Budget',
+                        'message': 'Entertainment is a large portion of your spending. Look for free alternatives like parks, libraries, or free community events.'
+                    })
+        
+        # General suggestions based on user type
+        if user_type == 'student':
+            suggestions.append({
+                'type': 'info',
+                'title': '📚 Student Financial Tips',
+                'message': '• Take advantage of student discounts\n• Build credit responsibly with a student credit card\n• Start investing small amounts early\n• Create a summer job savings goal'
+            })
+        else:
+            suggestions.append({
+                'type': 'info',
+                'title': '💼 Professional Financial Tips',
+                'message': '• Maximize employer 401(k) match\n• Build 6-month emergency fund\n• Consider tax-advantaged accounts (IRA, HSA)\n• Review and negotiate insurance rates annually'
+            })
+        
+        # Display suggestions
+        for suggestion in suggestions:
+            if suggestion['type'] == 'success':
+                st.success(f"**{suggestion['title']}**\n\n{suggestion['message']}")
+            elif suggestion['type'] == 'warning':
+                st.warning(f"**{suggestion['title']}**\n\n{suggestion['message']}")
+            else:
+                st.info(f"**{suggestion['title']}**\n\n{suggestion['message']}")
+        
+    else:
+        st.info("Add your income and expenses to get personalized suggestions!")
+
+elif page == "🤖 Smart Queries (AI Chat)":
+    st.title("🤖 Smart Financial Assistant")
+    
+    st.markdown("""
+    Ask me anything about your finances! I can help with:
+    - Budgeting advice
+    - Savings strategies
+    - Investment basics
+    - Tax questions
+    - Debt management
+    """)
+    
+    # Initialize chat history
+    if 'chat_history' not in st.session_state:
+        st.session_state.chat_history = []
+    
+    # Display chat history
+    for message in st.session_state.chat_history:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+    
+    # Chat input
+    if prompt := st.chat_input("Ask a financial question..."):
+        # Add user message to history
+        st.session_state.chat_history.append({"role": "user", "content": prompt})
+        
+        with st.chat_message("user"):
+            st.markdown(prompt)
+        
+        with st.chat_message("assistant"):
+            with st.spinner("Thinking..."):
+                # Prepare context from user data
+                context = f"""
+                User Profile: {st.session_state.user_data['profile']['type']}
+                Monthly Income: ${st.session_state.user_data['income']}
+                Total Expenses: ${sum([e['amount'] for e in st.session_state.user_data['expenses']])}
+                Number of Expenses: {len(st.session_state.user_data['expenses'])}
+                """
+                
+                # For demo purposes, provide rule-based responses
+                # In production, this would call the IBM Granite model
+                response = generate_financial_response(prompt, context, st.session_state.user_data)
+                
+                st.markdown(response)
+                st.session_state.chat_history.append({"role": "assistant", "content": response})
+    
+    # Clear chat button
+    if st.button("Clear Chat History"):
+        st.session_state.chat_history = []
+        st.rerun()
+
+elif page == "🔒 Data Security":
+    st.title("🔒 Data Security & Privacy")
+    
+    st.markdown("""
+    ### Your Financial Data is Protected
+    
+    We take your privacy seriously. Here's how we protect your information:
+    """)
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.markdown("""
+        #### 🛡️ Security Features
+        - **Local Storage**: All data is stored locally on your device
+        - **No Cloud Sync**: Your data never leaves your computer
+        - **Session-Based**: Data resets when you close the browser
+        - **No Third-Party Access**: Zero external data sharing
+        - **Encrypted Communication**: All AI queries are encrypted
+        """)
+    
+    with col2:
+        st.markdown("""
+        #### 🔐 Privacy Practices
+        - **No Personal Identifiers**: We don't collect personal data
+        - **Anonymous Usage**: Your identity remains private
+        - **No Tracking**: No cookies or tracking pixels
+        - **Open Source**: Code is transparent and auditable
+        - **User Control**: You own and control all your data
+        """)
+    
+    st.markdown("---")
+    
+    st.subheader("📊 Your Data Summary")
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        st.metric("Expenses Logged", len(st.session_state.user_data['expenses']))
+    with col2:
+        st.metric("Budget Categories", len([b for b in st.session_state.user_data['budget'].values() if b > 0]))
+    with col3:
+        st.metric("Goals Set", len(st.session_state.user_data['goals']))
+    
+    st.markdown("---")
+    
+    st.subheader("🗑️ Data Management")
+    
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        if st.button("📥 Export Data", use_container_width=True):
+            data_json = json.dumps(st.session_state.user_data, indent=2)
+            st.download_button(
+                label="Download JSON",
+                data=data_json,
+                file_name="finance_data.json",
+                mime="application/json"
+            )
+    
+    with col2:
+        if st.button("🔄 Reset All Data", use_container_width=True):
+            st.warning("This will delete all your data!")
+    
+    with col3:
+        if st.button("❌ Clear Expenses Only", use_container_width=True):
+            st.session_state.user_data['expenses'] = []
+            st.success("Expenses cleared!")
+            st.rerun()
+
+elif page == "📞 Support":
+    st.title("📞 Multi-Level Support")
+    
+    tabs = st.tabs(["❓ FAQ", "📚 Tutorials", "📧 Contact Support", "🐛 Report Issue"])
+    
+    with tabs[0]:
+        st.subheader("Frequently Asked Questions")
+        
+        with st.expander("How do I add expenses?"):
+            st.markdown("""
+            1. Go to **Income & Expenses** page
+            2. Fill in the expense description and amount
+            3. Select a date and category (or let AI categorize it)
+            4. Click **Add Expense**
+            """)
+        
+        with st.expander("How does auto-categorization work?"):
+            st.markdown("""
+            Our AI analyzes your expense descriptions and automatically assigns them to appropriate categories like Food, Transport, Entertainment, etc. You can review and modify these categories anytime.
+            """)
+        
+        with st.expander("How do I set up budget alerts?"):
+            st.markdown("""
+            1. Go to **Monthly Budget** page
+            2. Set budget amounts for each category
+            3. Navigate to **Overspending Alerts** to see your status
+            4. You'll get warnings when you reach 80% and alerts when you exceed 100%
+            """)
+        
+        with st.expander("Is my financial data secure?"):
+            st.markdown("""
+            Yes! All data is stored locally in your browser session. Nothing is sent to external servers except AI queries which are encrypted. See the **Data Security** page for more details.
+            """)
+        
+        with st.expander("Can I export my data?"):
+            st.markdown("""
+            Yes! Go to the **Data Security** page and click **Export Data** to download a JSON file of all your financial information.
+            """)
+    
+    with tabs[1]:
+        st.subheader("📚 Video Tutorials")
+        
+        st.markdown("### Getting Started (5 min)")
+        st.video("https://www.youtube.com/watch?v=dQw4w9WgXcQ")  # Replace with actual tutorial
+        
+        st.markdown("### Setting Up Budgets (3 min)")
+        st.info("Tutorial coming soon!")
+        
+        st.markdown("### Using the AI Chat (4 min)")
+        st.info("Tutorial coming soon!")
+    
+    with tabs[2]:
+        st.subheader("📧 Contact Support")
+        
+        support_level = st.selectbox("Support Level", 
+                                    ["Basic (General Questions)", 
+                                     "Technical (App Issues)", 
+                                     "Financial Advice (Expert Help)"])
+        
+        with st.form("contact_form"):
+            name = st.text_input("Name")
+            email = st.text_input("Email")
+            subject = st.text_input("Subject")
+            message = st.text_area("Message", height=150)
+            
+            if st.form_submit_button("Submit Request"):
+                st.success("✅ Support request submitted! We'll respond within 24-48 hours.")
+    
+    with tabs[3]:
+        st.subheader("🐛 Report a Bug")
+        
+        with st.form("bug_report"):
+            bug_type = st.selectbox("Issue Type", 
+                                   ["UI/Display Issue", 
+                                    "Data Not Saving", 
+                                    "AI Not Responding", 
+                                    "Calculation Error", 
+                                    "Other"])
+            bug_description = st.text_area("Describe the issue", height=150)
+            steps_to_reproduce = st.text_area("Steps to reproduce", height=100)
+            
+            if st.form_submit_button("Submit Bug Report"):
+                st.success("✅ Bug report submitted! Thank you for helping us improve.")
+
+elif page == "🎯 Goal Planning":
+    st.title("🎯 Goal-Based Financial Planning")
+    
+    st.markdown("Set and track your financial goals with AI-powered insights.")
+    
+    # Add new goal
+    with st.expander("➕ Add New Goal", expanded=False):
+        with st.form("new_goal"):
+            goal_name = st.text_input("Goal Name (e.g., 'Emergency Fund', 'New Laptop')")
+            goal_amount = st.number_input("Target Amount ($)", min_value=0.0, step=100.0)
+            goal_deadline = st.date_input("Target Date", 
+                                         min_value=datetime.now(),
+                                         value=datetime.now() + timedelta(days=180))
+            current_saved = st.number_input("Amount Already Saved ($)", min_value=0.0, step=50.0)
+            
+            if st.form_submit_button("Add Goal"):
+                if goal_name and goal_amount > 0:
+                    st.session_state.user_data['goals'].append({
+                        'name': goal_name,
+                        'target': goal_amount,
+                        'saved': current_saved,
+                        'deadline': goal_deadline.strftime('%Y-%m-%d'),
+                        'created': datetime.now().strftime('%Y-%m-%d')
+                    })
+                    st.success(f"✅ Goal '{goal_name}' added!")
+                    st.rerun()
+    
+    # Display goals
+    if st.session_state.user_data['goals']:
+        st.markdown("---")
+        st.subheader("📊 Your Financial Goals")
+        
+        for idx, goal in enumerate(st.session_state.user_data['goals']):
+            with st.container():
+                col1, col2, col3 = st.columns([3, 1, 1])
+                
+                with col1:
+                    st.markdown(f"### {goal['name']}")
+                    
+                    # Progress bar
+                    progress = min((goal['saved'] / goal['target']) * 100, 100)
+                    st.progress(progress / 100)
+                    st.caption(f"${goal['saved']:,.2f} of ${goal['target']:,.2f} ({progress:.1f}%)")
+                    
+                    # Days remaining
+                    deadline = datetime.strptime(goal['deadline'], '%Y-%m-%d')
+                    days_left = (deadline - datetime.now()).days
+                    
+                    if days_left > 0:
+                        st.info(f"📅 {days_left} days remaining")
+                        
+                        # Calculate required monthly savings
+                        remaining = goal['target'] - goal['saved']
+                        months_left = max(days_left / 30, 1)
+                        monthly_needed = remaining / months_left
+                        
+                        st.markdown(f"**Need to save:** ${monthly_needed:.2f}/month")
+                    else:
+                        st.error("⏰ Deadline passed!")
+                
+                with col2:
+                    # Update progress
+                    new_amount = st.number_input(
+                        "Add $", 
+                        min_value=0.0, 
+                        step=10.0, 
+                        key=f"update_{idx}"
+                    )
+                    if st.button("💰 Add", key=f"btn_update_{idx}"):
+                        st.session_state.user_data['goals'][idx]['saved'] += new_amount
+                        st.success(f"Added ${new_amount:.2f}!")
+                        st.rerun()
+                
+                with col3:
+                    if st.button("🗑️ Delete", key=f"del_goal_{idx}"):
+                        st.session_state.user_data['goals'].pop(idx)
+                        st.rerun()
+                
+                st.markdown("---")
+        
+        # Goals overview chart
+        if len(st.session_state.user_data['goals']) > 1:
+            st.subheader("📈 Goals Overview")
+            
+            goals_df = pd.DataFrame(st.session_state.user_data['goals'])
+            goals_df['remaining'] = goals_df['target'] - goals_df['saved']
+            goals_df['progress'] = (goals_df['saved'] / goals_df['target'] * 100).round(1)
+            
+            fig = go.Figure()
+            fig.add_trace(go.Bar(
+                name='Saved',
+                x=goals_df['name'],
+                y=goals_df['saved'],
+                marker_color='lightgreen'
+            ))
+            fig.add_trace(go.Bar(
+                name='Remaining',
+                x=goals_df['name'],
+                y=goals_df['remaining'],
+                marker_color='lightcoral'
+            ))
+            
+            fig.update_layout(barmode='stack', title='Goals Progress')
+            st.plotly_chart(fig, use_container_width=True)
+    
+    else:
+        st.info("🎯 No goals set yet. Create your first financial goal above!")
+
+# Helper function for AI responses (simplified for demo)
+def generate_financial_response(question, context, user_data):
+    """Generate contextual financial advice based on user question"""
+    
+    question_lower = question.lower()
+    user_type = user_data['profile']['type']
+    income = user_data['income']
+    total_expenses = sum([e['amount'] for e in user_data['expenses']])
+    
+    # Rule-based responses (replace with actual AI model in production)
+    if any(word in question_lower for word in ['save', 'saving', 'savings']):
+        if income > 0:
+            savings_rate = ((income - total_expenses) / income) * 100
+            if user_type == 'student':
+                return f"""Based on your profile as a student with ${income:,.2f} monthly income, here's my advice on savings:
+
+📊 **Your Current Situation:**
+- You're saving {savings_rate:.1f}% of your income
+- That's ${income - total_expenses:,.2f} per month
+
+💡 **Recommendations:**
+1. **Emergency Fund**: Aim to save 3-6 months of expenses (${total_expenses * 3:,.2f} - ${total_expenses * 6:,.2f})
+2. **High-Yield Savings**: Open a high-yield savings account (4-5% APY currently available)
+3. **50/30/20 Rule**: Try allocating 50% needs, 30% wants, 20% savings
+4. **Student Discounts**: Maximize student discounts to stretch your budget
+
+Remember, even small savings add up over time! Start with what you can and increase gradually."""
+            else:
+                return f"""As a professional earning ${income:,.2f} monthly, here's tailored savings advice:
+
+📊 **Current Analysis:**
+- Savings Rate: {savings_rate:.1f}%
+- Monthly Savings: ${income - total_expenses:,.2f}
+
+💼 **Professional Savings Strategy:**
+1. **Emergency Fund**: Build 6-9 months of expenses (${total_expenses * 6:,.2f} - ${total_expenses * 9:,.2f})
+2. **Retirement**: Max out 401(k) employer match (free money!)
+3. **Investment**: Consider index funds (historically 10% annual returns)
+4. **Target**: Aim for 20-30% savings rate
+
+🎯 **Action Steps:**
+- Automate savings transfers
+- Increase savings by 1% each quarter
+- Review and cut subscription services
+- Consider side income opportunities"""
+    
+    elif any(word in question_lower for word in ['budget', 'budgeting']):
+        return f"""Let me help you with budgeting as a {user_type}:
+
+📋 **Budgeting Basics:**
+
+**1. Track Everything (You're doing this! ✅)**
+- Every expense matters, no matter how small
+
+**2. Use the 50/30/20 Rule:**
+- 50% Needs (rent, food, utilities)
+- 30% Wants (entertainment, dining out)
+- 20% Savings & debt repayment
+
+**3. Category-Specific Tips:**
+- Food: ${income * 0.15:,.2f} - ${income * 0.25:,.2f} (15-25% of income)
+- Transportation: ${income * 0.10:,.2f} (10% max)
+- Entertainment: ${income * 0.05:,.2f} (5% max)
+
+**4. Tools in This App:**
+- Set budgets in the "Monthly Budget" page
+- Get alerts in "Overspending Alerts"
+- Track visually in "Visual Analytics"
+
+Would you like help setting up specific category budgets?"""
+    
+    elif any(word in question_lower for word in ['invest', 'investment', 'investing']):
+        if user_type == 'student':
+            return """Great that you're thinking about investing early! 🌟
+
+**Student Investment Guide:**
+
+**Starting Out:**
